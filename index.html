@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>URL Shortener — Простая панель</title>
+  <style>
+    body{font-family:Inter,Segoe UI,Arial;padding:24px;background:#f7fafc;color:#222}
+    .card{max-width:720px;margin:24px auto;padding:20px;background:#fff;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.06)}
+    label{display:block;margin:12px 0 6px;font-weight:600}
+    input[type=text]{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:6px}
+    button{margin-top:14px;padding:10px 14px;border:0;background:#2563eb;color:white;border-radius:6px;cursor:pointer}
+    .result{margin-top:18px;padding:12px;border-radius:6px;background:#f1f5f9}
+    .error{color:#b91c1c}
+    .small{font-size:13px;color:#6b7280}
+    .row{display:flex;gap:8px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>URL Shortener — Простой интерфейс</h2>
+    <p class="small">Вставьте длинную ссылку и (опционально) предпочитаемый slug.</p>
+    <div id="notice" style="margin-top:8px;padding:10px;border-radius:6px;background:#fff7ed;color:#92400e;display:none"></div>
+
+    <label for="long_url">Длинная ссылка</label>
+    <input id="long_url" type="text" placeholder="https://example.com/some/long/path" />
+
+    <label for="preferred">Предпочитаемый slug (опционально)</label>
+    <input id="preferred" type="text" placeholder="my-alias" />
+
+
+    <div class="row">
+      <button id="create">Сократить</button>
+      <button id="clear" type="button">Очистить</button>
+    </div>
+
+    <div id="out" class="result" style="display:none"></div>
+  </div>
+
+  <script>
+    const elLong = document.getElementById('long_url');
+    const elPref = document.getElementById('preferred');
+    const btn = document.getElementById('create');
+    const btnClear = document.getElementById('clear');
+    const out = document.getElementById('out');
+
+    btnClear.addEventListener('click', ()=>{
+      elLong.value=''; elPref.value=''; out.style.display='none'; out.innerHTML='';
+    });
+
+    btn.addEventListener('click', async ()=>{
+      out.style.display='none'; out.innerHTML='';
+      const longUrl = elLong.value.trim();
+      if(!longUrl){
+        showError('Введите длинную ссылку.');
+        return;
+      }
+      const preferred = elPref.value.trim();
+      const base = 'http://localhost:8000';
+      let apiUrl = base + '/short_url';
+      if(preferred){
+        apiUrl += '?preferred_slug=' + encodeURIComponent(preferred);
+      }
+
+      try{
+        // Выполняем POST без ручной установки заголовков, чтобы уменьшить риск preflight (OPTIONS)
+        const res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ long_url: longUrl })
+        });
+
+        if(res.status === 405){
+          showError('Сервер вернул 405 — метод не разрешён.\nВозможно, вы открыли этот файл напрямую (file://) или с другого origin. Откройте интерфейс через сервер (например, http://127.0.0.1:8000/) или включите CORS на сервере.');
+          showNoticeOpenServer();
+          return;
+        }
+
+        const data = await res.json().catch(()=> ({}));
+        if(!res.ok){
+          const msg = data?.detail || (data?.message) || ('Ошибка ' + res.status);
+          showError(msg);
+          return;
+        }
+
+        const slug = data && data.data;
+        if(!slug){
+          showError('Некорректный ответ от сервера.');
+          return;
+        }
+
+        // Используем базовый URL сервера для короткой ссылки
+        const short = base + '/' + slug;
+        out.style.display = 'block';
+        out.innerHTML = `
+          <div><strong>Короткая ссылка:</strong></div>
+          <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <a id="shortLink" href="${short}" target="_blank">${short}</a>
+            <button id="copyBtn">Скопировать</button>
+            <button id="openBtn">Открыть</button>
+          </div>
+        `;
+
+        document.getElementById('copyBtn').addEventListener('click', async ()=>{
+          try{ await navigator.clipboard.writeText(short); alert('Скопировано в буфер обмена'); }
+          catch(e){ alert('Не удалось скопировать'); }
+        });
+        document.getElementById('openBtn').addEventListener('click', ()=>{
+          window.open(short, '_blank');
+        });
+
+      }catch(err){
+          showError('Ошибка сети: ' + (err.message||err));
+          if(err && typeof err === 'string' && err.includes('Failed to fetch')){
+            showNoticeOpenServer();
+          }
+      }
+    });
+
+    function showError(msg){
+      out.style.display='block';
+      out.innerHTML = `<div class="error"><strong>Ошибка:</strong> ${escapeHtml(msg)}</div>`;
+    }
+
+    function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({
+      '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"
+    }[c])); }
+
+    // Показываем подсказку, если страница открыта как file:// или origin === 'null'
+    function showNoticeOpenServer(){
+      const n = document.getElementById('notice');
+      const isFile = (location.protocol === 'file:' || location.origin === 'null');
+      n.style.display = 'block';
+      if(isFile){
+        n.innerHTML = `Вы открыли страницу локально (file://). Для корректной работы откройте её через сервер. <button id="openServerBtn">Открыть http://127.0.0.1:8000/</button>`;
+        document.getElementById('openServerBtn').addEventListener('click', ()=>{
+          window.open('http://127.0.0.1:8000/', '_blank');
+        });
+      } else {
+        n.innerHTML = `Если вы видите 405, проверьте настройки CORS на сервере или откройте интерфейс с того же origin, где запущен backend.`;
+      }
+    }
+  </script>
+</body>
+</html>
